@@ -46,13 +46,30 @@ A sample article is seeded on first run. Tests: `.venv/bin/python test_prototype
 - `PLAN.md` — full build plan and design decisions
 - `barammadang.db`, `media/` — created at runtime, gitignored
 
+## site.properties (local config)
+
+Copy `site.properties.example` to `site.properties` and edit your copy:
+newsletter name, school name, categories, leader account, server host/port.
+`site.properties` is **gitignored** — it stays on the local machine/VM, so
+school details and the leader password never reach the public repo. Values
+there override the Settings page. Hand the file (or just the leader
+password) to the next program leader.
+
 ## Login
 
-Local username/password accounts (`/register`, `/login`). The **first**
-registered account becomes the editor; later accounts are contributors who
-can only edit their own media. Editors can edit anything, manage authors,
-and change Settings. Registering with the display name of a placeholder
-author (like the seeded "Test Author") claims that account and its posts.
+Local username/password accounts (`/register`, `/login`).
+
+**The leader account** is hardcoded: username `admin`, password
+`barammadang-admin`. It is meant to be passed from leader to leader of the
+after-school program. Only the leader can open `/admin` and assign roles:
+**editor** and **admin** accounts can upload and edit anything;
+contributors/readers cannot upload. The leader account can never be
+demoted. Set the real password in your local `site.properties`
+(`admin.password=...`); the hardcoded default only exists so a fresh clone
+works before you make your copy.
+
+Registering with the display name of a placeholder author (like the seeded
+"Test Author") claims that account and its posts.
 
 Optional **Google sign-in**: copy `.env.example` to `.env`, create OAuth
 credentials in Google Cloud Console, and set the redirect URI to

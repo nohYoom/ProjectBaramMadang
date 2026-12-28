@@ -32,7 +32,7 @@
     <input name="google_account_id" value="{{ account.google_sub or '' }}"></label>
   <label>Role
     <select name="role">
-      {% for r in ['contributor', 'editor', 'reader'] %}
+      {% for r in ['reader', 'contributor', 'editor', 'admin'] %}
       <option value="{{ r }}" {% if account.role == r %}selected{% endif %}>{{ r }}</option>
       {% endfor %}
     </select>

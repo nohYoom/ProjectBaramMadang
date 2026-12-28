@@ -1,0 +1,22 @@
+# BaramMadang site properties.
+# Copy this file to site.properties (same folder) and edit your copy.
+# site.properties is gitignored: it stays on the local machine/VM only,
+# so the leader password and school details never reach the public repo.
+# Values here override the Settings page (constant table).
+
+# Newsletter name shown in the header
+site.title=바람마당 BaramMadang
+site.tagline=School newsletter
+# Your school's name
+school.name=
+# Filter categories, comma-separated
+site.categories=school,science,arts,sports,opinion
+
+# Hardcoded leader account, passed to the next program leader.
+# Only this account can assign administrator (upload) roles at /admin.
+admin.username=admin
+admin.password=barammadang-admin
+
+# Server bind. 127.0.0.1 = this machine only. 0.0.0.0 = LAN.
+server.host=127.0.0.1
+server.port=5000

@@ -36,9 +36,30 @@ assert res.status_code == 302, res.data
 db = baram.get_db()
 row = db.execute("SELECT role, password_hash FROM accounts WHERE username='testauthor'").fetchone()
 db.close()
-assert row["role"] == "editor" and row["password_hash"] != "secret1"
+assert row["role"] == "contributor" and row["password_hash"] != "secret1"
 assert post("/logout").status_code == 302
 assert post("/login", data={"username": "testauthor", "password": "wrong"}).status_code == 401
+assert post("/login", data={"username": "testauthor", "password": "secret1"}).status_code == 302
+# Contributor cannot upload until the leader assigns an administrator role
+assert client.get("/new-media").status_code == 403
+assert post("/logout").status_code == 302
+assert post("/login", data={"username": "admin", "password": "wrong"}).status_code == 401
+assert post("/login", data={"username": "admin",
+                            "password": "barammadang-admin"}).status_code == 302
+assert b"Leader admin" in client.get("/admin").data
+db = baram.get_db()
+ta_id = db.execute("SELECT account_id FROM accounts WHERE username='testauthor'").fetchone()[0]
+db.close()
+assert post("/admin", data={"account_id": ta_id, "role": "editor"}).status_code == 302
+# Leader account cannot be demoted
+db = baram.get_db()
+admin_id = db.execute("SELECT account_id FROM accounts WHERE username='admin'").fetchone()[0]
+db.close()
+post("/admin", data={"account_id": admin_id, "role": "reader"})
+db = baram.get_db()
+assert db.execute("SELECT role FROM accounts WHERE username='admin'").fetchone()[0] == "admin"
+db.close()
+assert post("/logout").status_code == 302
 assert post("/login", data={"username": "testauthor", "password": "secret1"}).status_code == 302
 
 # Seeded sample article exists and renders
@@ -132,11 +153,12 @@ assert res.status_code == 400
 # Author page lists contributions (derived, not stored)
 authors_page = client.get("/authors")
 assert b"Test Author" in authors_page.data and b"New Writer" in authors_page.data
-author_page = client.get("/authors/1")
+author_page = client.get(f"/authors/{ta_id}")
 assert b"contribution" in author_page.data and b"Robotics photo" in author_page.data
 assert b"google" not in author_page.data.lower().split(b"edit account")[0]
 
-# Constants via settings
+# Constants via settings (clear properties overrides first)
+baram.PROPERTIES.pop("site.title", None); baram.PROPERTIES.pop("site.categories", None)
 post("/settings", data={"site_title": "바람마당 Test", "site_tagline": "Tag",
                                "categories": "school,arts"})
 assert "바람마당 Test".encode() in client.get("/").data
@@ -158,8 +180,33 @@ assert post("/register", data={"username": "second", "display_name": "Second Wri
 assert client.get("/settings").status_code == 403
 assert client.get("/edit/1").status_code == 403  # not their article
 res = post("/new-media", data={"type": "article", "title": "Second post",
-                               "author": "Test Author", "status": "published"})
+                               "status": "published"})
+assert res.status_code == 403  # contributors cannot upload
+# Leader promotes them to editor (administrator), then upload works
+assert post("/logout").status_code == 302
+assert post("/login", data={"username": "admin",
+                            "password": "barammadang-admin"}).status_code == 302
+db = baram.get_db()
+second_id = db.execute("SELECT account_id FROM accounts WHERE username='second'").fetchone()[0]
+db.close()
+assert post("/admin", data={"account_id": second_id, "role": "editor"}).status_code == 302
+assert post("/logout").status_code == 302
+assert post("/login", data={"username": "second", "password": "secret2"}).status_code == 302
+res = post("/new-media", data={"type": "article", "title": "Second post",
+                               "status": "published"})
 assert res.status_code == 302
 own_id = int(res.headers["Location"].rsplit("/", 1)[1])
-assert baram.fetch_article(own_id)["authors"] == ["Second Writer"]  # forced to self
+assert baram.fetch_article(own_id)["authors"] == ["Second Writer"]
 print("AUTH TESTS PASSED")
+
+# --- site.properties ---
+import tempfile as _tf
+with _tf.NamedTemporaryFile("w", suffix=".properties", delete=False) as f:
+    f.write("# comment\nsite.title=Test News\nschool.name=Test School\nadmin.password=x\n")
+    _path = f.name
+props = baram.load_properties(_path)
+assert props["site.title"] == "Test News" and props["school.name"] == "Test School"
+baram.PROPERTIES["school.name"] = "Override School"
+assert baram.get_constants()["school_name"] == "Override School"
+del baram.PROPERTIES["school.name"]
+print("PROPERTIES TESTS PASSED")

@@ -121,3 +121,7 @@ h1 { line-height: 1.25; }
   border: 1px solid var(--line); border-radius: 6px; background: #fff;
 }
 .flash { background: #f8d7da; border: 1px solid #e0a3ab; border-radius: 6px; padding: 8px 12px; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.admin-table th, .admin-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.role-form { display: flex; gap: 6px; align-items: center; }
+.role-form select { font: inherit; font-size: 14px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     password_hash TEXT,
     display_name TEXT NOT NULL,            -- the only name shown on the site
     role         TEXT NOT NULL DEFAULT 'contributor'
-                 CHECK (role IN ('reader', 'contributor', 'editor')),
+                 CHECK (role IN ('reader', 'contributor', 'editor', 'admin')),
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

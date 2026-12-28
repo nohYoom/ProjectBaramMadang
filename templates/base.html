@@ -10,14 +10,15 @@
 <header class="site-header">
   <div>
     <a class="brand" href="{{ url_for('index') }}">{{ consts.site_title }}</a>
-    <div class="tagline">{{ consts.site_tagline }}</div>
+    <div class="tagline">{{ consts.site_tagline }}{% if consts.school_name %} · {{ consts.school_name }}{% endif %}</div>
   </div>
   <nav>
     <a href="{{ url_for('index') }}">Home</a>
     <a href="{{ url_for('authors') }}">Authors</a>
-    {% if user and user.role == 'editor' %}<a href="{{ url_for('settings') }}">Settings</a>{% endif %}
+    {% if user and user.role in ['editor', 'admin'] %}<a href="{{ url_for('settings') }}">Settings</a>{% endif %}
+    {% if user and user.role == 'admin' %}<a href="{{ url_for('admin_panel') }}">Admin</a>{% endif %}
     {% if user %}
-    <a class="btn primary" href="{{ url_for('new_media') }}">+ New media</a>
+    {% if user.role in ['editor', 'admin'] %}<a class="btn primary" href="{{ url_for('new_media') }}">+ New media</a>{% endif %}
     <a href="{{ url_for('author_page', account_id=user.account_id) }}">{{ user.display_name }}</a>
     <form method="post" action="{{ url_for('logout') }}" style="display:inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

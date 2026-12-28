@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Admin — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<h1>Leader admin</h1>
+<p class="meta">Only the hardcoded leader account (<code>{{ admin_username }}</code>) can
+assign roles. <strong>Editor</strong> and <strong>admin</strong> accounts can upload;
+contributors and readers cannot. Pass the leader password to the next leader.</p>
+<table class="admin-table">
+  <tr><th>Display name</th><th>Username</th><th>Posts</th><th>Role</th><th></th></tr>
+  {% for a in accounts %}
+  <tr>
+    <td><a href="{{ url_for('author_page', account_id=a.account_id) }}">{{ a.display_name }}</a></td>
+    <td>{{ a.username or '—' }}</td>
+    <td>{{ a.contribution_count }}</td>
+    <td>
+      {% if a.username == admin_username %}
+      <span class="badge">admin (leader)</span>
+      {% else %}
+      <form method="post" class="role-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="account_id" value="{{ a.account_id }}">
+        <select name="role">
+          {% for r in ['reader', 'contributor', 'editor', 'admin'] %}
+          <option value="{{ r }}" {% if a.role == r %}selected{% endif %}>{{ r }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn" type="submit">Assign</button>
+      </form>
+      {% endif %}
+    </td>
+    <td>{% if a.role in ['editor', 'admin'] %}<span class="badge alt">can upload</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

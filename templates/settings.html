@@ -2,11 +2,12 @@
 {% block title %}Settings — {{ consts.site_title }}{% endblock %}
 {% block content %}
 <h1>Settings</h1>
-<p class="meta">These live in the <code>constant</code> table from your diagram.</p>
+<p class="meta">These live in the <code>constant</code> table from your diagram. Values in the local <code>site.properties</code> file override them.</p>
 <form class="form" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Site title <input name="site_title" value="{{ consts.site_title }}"></label>
   <label>Tagline <input name="site_tagline" value="{{ consts.site_tagline }}"></label>
+  <label>School name <input name="school_name" value="{{ consts.school_name }}"></label>
   <label>Categories (comma-separated, used as the filter list)
     <input name="categories" value="{{ consts.categories }}"></label>
   <button class="btn primary" type="submit">Save settings</button>

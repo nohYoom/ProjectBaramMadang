@@ -31,6 +31,22 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("BARAM_DB", BASE_DIR / "barammadang.db"))
 MEDIA_DIR = Path(os.environ.get("BARAM_MEDIA", BASE_DIR / "media"))
 
+def load_properties(path=None):
+    """Parse site.properties (key=value, # comments). Local-only config:
+    school/newsletter names, leader account, server bind. Gitignored."""
+    path = path or (BASE_DIR / "site.properties")
+    props = {}
+    if Path(path).is_file():
+        for line in Path(path).read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                props[key.strip()] = value.strip()
+    return props
+
+
+PROPERTIES = load_properties()
+
 def load_env():
     env_file = BASE_DIR / ".env"
     if env_file.is_file():
@@ -57,6 +73,15 @@ def secret_key():
 
 
 app.secret_key = secret_key()
+
+# Hardcoded founder account, passed from leader to leader of the after-school
+# program. It can assign administrator (editor/admin) accounts, which are the
+# only accounts allowed to upload. Override the password in .env if the site
+# ever leaves the local network: BARAM_ADMIN_PASSWORD=...
+ADMIN_USERNAME = PROPERTIES.get("admin.username", "admin")
+ADMIN_PASSWORD = (PROPERTIES.get("admin.password")
+                  or os.environ.get("BARAM_ADMIN_PASSWORD", "barammadang-admin"))
+UPLOAD_ROLES = ("editor", "admin")
 
 ALLOWED_IMAGE_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "svg"}
 IMAGE_MEDIA_TYPES = {
@@ -98,9 +123,39 @@ def init_db():
             db.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username "
                "ON accounts(username) WHERE username IS NOT NULL")
+    table_sql = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='accounts'"
+    ).fetchone()[0]
+    if "'admin'" not in table_sql:  # widen the role CHECK on older DBs
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.executescript("""
+            ALTER TABLE accounts RENAME TO accounts_old;
+            CREATE TABLE accounts (
+                account_id INTEGER PRIMARY KEY,
+                google_sub TEXT UNIQUE, username TEXT UNIQUE, password_hash TEXT,
+                display_name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'contributor'
+                    CHECK (role IN ('reader', 'contributor', 'editor', 'admin')),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')));
+            INSERT INTO accounts (account_id, google_sub, username, password_hash,
+                                  display_name, role, created_at)
+                SELECT account_id, google_sub, username, password_hash,
+                       display_name, role, created_at FROM accounts_old;
+            DROP TABLE accounts_old;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username
+                ON accounts(username) WHERE username IS NOT NULL;
+        """)
+        db.execute("PRAGMA foreign_keys = ON")
+    # The hardcoded founder account always exists and is always admin
+    db.execute(
+        "INSERT INTO accounts (display_name, username, role) VALUES (?, ?, 'admin') "
+        "ON CONFLICT(username) DO UPDATE SET role = 'admin'",
+        ("BaramMadang Leader", ADMIN_USERNAME))
+    db.commit()
     for key, value, desc in [
         ("site_title", "바람마당 BaramMadang", "Shown in the header"),
         ("site_tagline", "School newsletter", "Shown under the title"),
+        ("school_name", "", "School name, shown in the header"),
         ("categories", "school,science,arts,sports,opinion", "Comma-separated filter list"),
     ]:
         db.execute("INSERT OR IGNORE INTO constant VALUES (?, ?, ?)", (key, value, desc))
@@ -179,7 +234,14 @@ def get_constants():
     rows = db.execute("SELECT key, value FROM constant").fetchall()
     db.close()
     consts = {r["key"]: r["value"] for r in rows}
+    for prop_key, const_key in [("site.title", "site_title"),
+                                ("site.tagline", "site_tagline"),
+                                ("school.name", "school_name"),
+                                ("site.categories", "categories")]:
+        if PROPERTIES.get(prop_key):
+            consts[const_key] = PROPERTIES[prop_key]
     consts.setdefault("site_title", "BaramMadang")
+    consts.setdefault("school_name", "")
     consts["category_list"] = [c.strip() for c in
                                consts.get("categories", "").split(",") if c.strip()]
     return consts
@@ -417,17 +479,33 @@ def editor_required(view):
         user = current_user()
         if user is None:
             return redirect(url_for("login", next=request.path))
-        if user["role"] != "editor":
-            abort(403, "editors only")
+        if user["role"] not in UPLOAD_ROLES:
+            abort(403, "administrators only")
         return view(*args, **kwargs)
     return wrapped
+
+
+def admin_required(view):
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        user = current_user()
+        if user is None:
+            return redirect(url_for("login", next=request.path))
+        if user["role"] != "admin":
+            abort(403, "the leader account only")
+        return view(*args, **kwargs)
+    return wrapped
+
+
+# Uploading is for administrator accounts (editor/admin) assigned by the leader
+upload_required = editor_required
 
 
 def can_edit(article):
     user = current_user()
     if user is None:
         return False
-    if user["role"] == "editor":
+    if user["role"] in UPLOAD_ROLES:
         return True
     db = get_db()
     row = db.execute("SELECT 1 FROM media_authors WHERE media_id = ? AND account_id = ?",
@@ -441,12 +519,6 @@ def require_can_edit(article):
         abort(403, "only the author or an editor can change this")
 
 
-def first_user_role(db):
-    count = db.execute("SELECT COUNT(*) FROM accounts WHERE username IS NOT NULL "
-                       "OR google_sub IS NOT NULL").fetchone()[0]
-    return "editor" if count == 0 else "contributor"
-
-
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
@@ -457,10 +529,11 @@ def register():
             flash("Username, display name, and a 6+ character password are required.")
             return render_template("register.html"), 400
         db = get_db()
-        if db.execute("SELECT 1 FROM accounts WHERE username = ?", (username,)).fetchone():
+        if username == ADMIN_USERNAME or db.execute(
+                "SELECT 1 FROM accounts WHERE username = ?", (username,)).fetchone():
             db.close(); flash("That username is taken.")
             return render_template("register.html"), 400
-        role = first_user_role(db)
+        role = "contributor"
         # Claim a placeholder account with the same display name (e.g. seed author)
         row = db.execute("SELECT account_id FROM accounts WHERE display_name = ? "
                          "AND username IS NULL AND google_sub IS NULL", (display,)).fetchone()
@@ -484,11 +557,14 @@ def register():
 def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
         db = get_db()
         row = db.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
         db.close()
-        if row and row["password_hash"] and check_password_hash(
-                row["password_hash"], request.form.get("password", "")):
+        hardcoded = (username == ADMIN_USERNAME
+                     and secrets.compare_digest(password, ADMIN_PASSWORD))
+        if row and (hardcoded or (username != ADMIN_USERNAME and row["password_hash"]
+                    and check_password_hash(row["password_hash"], password))):
             session["account_id"] = row["account_id"]
             nxt = request.form.get("next", "")
             return redirect(nxt if nxt.startswith("/") else url_for("index"))
@@ -551,7 +627,7 @@ def google_callback():
         account_id = db.execute(
             "INSERT INTO accounts (display_name, google_sub, role) VALUES (?, ?, ?)",
             (info.get("name") or info.get("email", "Google user").split("@")[0],
-             info["sub"], first_user_role(db))).lastrowid
+             info["sub"], "contributor")).lastrowid
         db.commit()
     db.close()
     session["account_id"] = account_id
@@ -596,7 +672,7 @@ def index():
 
 
 @app.route("/new", methods=["POST"])
-@login_required
+@upload_required
 def new_article():
     db = get_db()
     cur = db.execute(
@@ -637,7 +713,7 @@ def save(media_id):
          data.get("publication_date") or None,
          media_id))
     author_name = data.get("author", "").strip()
-    if current_user()["role"] != "editor":
+    if current_user()["role"] not in UPLOAD_ROLES:
         author_name = current_user()["display_name"]
     db.execute("DELETE FROM media_authors WHERE media_id = ?", (media_id,))
     if author_name:
@@ -714,7 +790,7 @@ ZINE_EXTS = {"pdf", "epub"}
 
 
 @app.route("/new-media", methods=["GET", "POST"])
-@login_required
+@upload_required
 def new_media():
     if request.method == "GET":
         db = get_db()
@@ -737,7 +813,7 @@ def new_media():
          form.get("publication_date") or None))
     media_id = cur.lastrowid
     author_name = form.get("author", "").strip()
-    if current_user()["role"] != "editor" or not author_name:
+    if current_user()["role"] not in UPLOAD_ROLES or not author_name:
         author_name = current_user()["display_name"]
     db.execute("INSERT INTO media_authors VALUES (?, ?)",
                (media_id, get_or_create_author(db, author_name)))
@@ -776,7 +852,7 @@ def edit_meta(media_id):
          "published" if form.get("status") == "published" else "draft",
          form.get("publication_date") or None, media_id))
     author_name = form.get("author", "").strip()
-    if current_user()["role"] == "editor" and author_name:
+    if current_user()["role"] in UPLOAD_ROLES and author_name:
         db.execute("DELETE FROM media_authors WHERE media_id = ?", (media_id,))
         db.execute("INSERT INTO media_authors VALUES (?, ?)",
                    (media_id, get_or_create_author(db, author_name)))
@@ -801,8 +877,8 @@ def authors():
     if request.method == "POST":
         if current_user() is None:
             db.close(); return redirect(url_for("login"))
-        if current_user()["role"] != "editor":
-            db.close(); abort(403, "editors only")
+        if current_user()["role"] not in UPLOAD_ROLES:
+            db.close(); abort(403, "administrators only")
         name = request.form.get("display_name", "").strip()
         if name:
             db.execute(
@@ -832,10 +908,12 @@ def author_page(account_id):
         user = current_user()
         if user is None:
             db.close(); return redirect(url_for("login"))
-        if user["role"] != "editor" and user["account_id"] != account_id:
+        if user["role"] not in UPLOAD_ROLES and user["account_id"] != account_id:
             db.close(); abort(403, "you can only edit your own account")
         new_role = (request.form.get("role", account["role"])
-                    if user["role"] == "editor" else account["role"])
+                    if user["role"] == "admin" else account["role"])
+        if account["username"] == ADMIN_USERNAME:
+            new_role = "admin"  # the founder account can never be demoted
         db.execute(
             "UPDATE accounts SET display_name = ?, google_sub = ?, role = ? "
             "WHERE account_id = ?",
@@ -854,12 +932,35 @@ def author_page(account_id):
                            articles=[decorate(dict(r)) for r in rows])
 
 
+@app.route("/admin", methods=["GET", "POST"])
+@admin_required
+def admin_panel():
+    db = get_db()
+    if request.method == "POST":
+        account_id = request.form.get("account_id", type=int)
+        role = request.form.get("role", "")
+        if role in ("reader", "contributor", "editor", "admin"):
+            db.execute(
+                "UPDATE accounts SET role = ? WHERE account_id = ? AND username != ?",
+                (role, account_id, ADMIN_USERNAME))
+            db.commit()
+        db.close()
+        return redirect(url_for("admin_panel"))
+    rows = db.execute(
+        """SELECT a.*, COUNT(ma.media_id) AS contribution_count
+           FROM accounts a LEFT JOIN media_authors ma USING (account_id)
+           GROUP BY a.account_id ORDER BY a.role, a.display_name""").fetchall()
+    db.close()
+    return render_template("admin.html", accounts=[dict(r) for r in rows],
+                           admin_username=ADMIN_USERNAME)
+
+
 @app.route("/settings", methods=["GET", "POST"])
 @editor_required
 def settings():
     if request.method == "POST":
         db = get_db()
-        for key in ("site_title", "site_tagline", "categories"):
+        for key in ("site_title", "site_tagline", "school_name", "categories"):
             if key in request.form:
                 db.execute("INSERT INTO constant (key, value) VALUES (?, ?) "
                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -877,4 +978,5 @@ def media_files(relpath):
 init_db()
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    app.run(host=PROPERTIES.get("server.host", "127.0.0.1"),
+            port=int(PROPERTIES.get("server.port", "5000")), debug=True)
