@@ -13,6 +13,7 @@
 </ul>
 <h2>Add author</h2>
 <form class="form" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Display name <input name="display_name" required></label>
   <label>Google account ID (optional, never shown publicly) <input name="google_account_id"></label>
   <label>Role

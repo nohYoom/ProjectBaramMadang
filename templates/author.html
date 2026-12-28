@@ -26,6 +26,7 @@
 
 <h2>Edit account</h2>
 <form class="form" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Display name <input name="display_name" value="{{ account.display_name }}"></label>
   <label>Google account ID (never shown publicly)
     <input name="google_account_id" value="{{ account.google_sub or '' }}"></label>

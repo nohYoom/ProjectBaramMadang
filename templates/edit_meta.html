@@ -3,6 +3,7 @@
 {% block content %}
 <h1>Edit details</h1>
 <form class="form" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Title <input name="title" value="{{ article.title }}"></label>
   <label>Author (display name) <input name="author" value="{{ article.authors | join(', ') }}"></label>
   <label>Category (filter)
@@ -22,6 +23,7 @@
 </form>
 <form method="post" action="{{ url_for('delete_article', media_id=article.media_id) }}"
       onsubmit="return confirm('Delete this media and its files?')" style="margin-top:24px">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <button class="btn danger" type="submit">Delete media</button>
 </form>
 {% endblock %}

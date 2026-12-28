@@ -46,7 +46,21 @@ A sample article is seeded on first run. Tests: `.venv/bin/python test_prototype
 - `PLAN.md` — full build plan and design decisions
 - `barammadang.db`, `media/` — created at runtime, gitignored
 
+## Login
+
+Local username/password accounts (`/register`, `/login`). The **first**
+registered account becomes the editor; later accounts are contributors who
+can only edit their own media. Editors can edit anything, manage authors,
+and change Settings. Registering with the display name of a placeholder
+author (like the seeded "Test Author") claims that account and its posts.
+
+Optional **Google sign-in**: copy `.env.example` to `.env`, create OAuth
+credentials in Google Cloud Console, and set the redirect URI to
+`http://127.0.0.1:5000/auth/google/callback`. The Google button appears only
+when both keys are set. Note Google only allows localhost redirect URIs
+(unless you have a real domain + HTTPS), so local login is the one that
+works over LAN.
+
 ## Not yet (see PLAN.md)
 
-Auth (Google sign-in or simple editor login — author field is still just a
-typed display name), LAN hosting + systemd, backups, comments/reactions.
+LAN hosting + systemd, backups, comments/reactions, password reset.

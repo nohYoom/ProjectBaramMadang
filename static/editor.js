@@ -3,6 +3,7 @@
 const editor = document.getElementById("editor");
 const status = document.getElementById("save-status");
 const imageInput = document.getElementById("image-input");
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
 let savedRange = null;
 let pendingPlacement = "img-full";
 let saveTimer = null;
@@ -61,7 +62,7 @@ imageInput.addEventListener("change", async () => {
   status.textContent = "Uploading image…";
   const form = new FormData();
   form.append("image", file);
-  const res = await fetch(`/upload-image/${window.MEDIA_ID}`, { method: "POST", body: form });
+  const res = await fetch(`/upload-image/${window.MEDIA_ID}`, { method: "POST", body: form, headers: { "X-CSRFToken": CSRF } });
   const data = await res.json();
   if (!res.ok) {
     status.textContent = "Upload failed: " + (data.error || res.status);
@@ -81,7 +82,7 @@ async function save() {
   status.textContent = "Saving…";
   const res = await fetch(`/save/${window.MEDIA_ID}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF },
     body: JSON.stringify({
       title: document.getElementById("title").value,
       author: document.getElementById("author").value,

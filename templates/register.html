@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Register — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<h1>Register</h1>
+{% for msg in get_flashed_messages() %}<p class="flash">{{ msg }}</p>{% endfor %}
+<form class="form" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Display name (shown on the site) <input name="display_name" required></label>
+  <label>Username <input name="username" required autocomplete="username"></label>
+  <label>Password (6+ characters) <input type="password" name="password" required autocomplete="new-password"></label>
+  <button class="btn primary" type="submit">Create account</button>
+</form>
+{% if google_enabled %}
+<p><a class="btn" href="{{ url_for('login_google') }}">Sign in with Google</a></p>
+{% endif %}
+<p class="meta">Already registered? <a href="{{ url_for('login') }}">Log in</a>.</p>
+{% endblock %}

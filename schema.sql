@@ -4,6 +4,8 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS accounts (
     account_id   INTEGER PRIMARY KEY,
     google_sub   TEXT UNIQUE,              -- Google account id; NULL for local-only accounts
+    username     TEXT UNIQUE,              -- local login; NULL for placeholder/Google-only accounts
+    password_hash TEXT,
     display_name TEXT NOT NULL,            -- the only name shown on the site
     role         TEXT NOT NULL DEFAULT 'contributor'
                  CHECK (role IN ('reader', 'contributor', 'editor')),

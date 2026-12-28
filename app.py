@@ -7,8 +7,13 @@ under media/<id>/images/. The web page renders that HTML responsively;
 Prototype scope: no auth yet (author is a typed display name), articles only.
 Run:  pip install -r requirements.txt && python app.py
 """
+import functools
 import html
+import json
 import os
+import secrets
+import urllib.parse
+import urllib.request
 import re
 import shutil
 import sqlite3
@@ -18,15 +23,40 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from ebooklib import epub
-from flask import (Flask, abort, jsonify, redirect, render_template, request,
-                   send_file, send_from_directory, url_for)
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
+                   request, send_file, send_from_directory, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("BARAM_DB", BASE_DIR / "barammadang.db"))
 MEDIA_DIR = Path(os.environ.get("BARAM_MEDIA", BASE_DIR / "media"))
 
+def load_env():
+    env_file = BASE_DIR / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip())
+
+
+load_env()
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB uploads (zine PDFs)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+
+def secret_key():
+    if os.environ.get("BARAM_SECRET"):
+        return os.environ["BARAM_SECRET"]
+    key_file = BASE_DIR / ".secret_key"
+    if not key_file.is_file():
+        key_file.write_text(secrets.token_hex(32))
+    return key_file.read_text().strip()
+
+
+app.secret_key = secret_key()
 
 ALLOWED_IMAGE_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "svg"}
 IMAGE_MEDIA_TYPES = {
@@ -62,6 +92,12 @@ def init_db():
     cols = [r[1] for r in db.execute("PRAGMA table_info(media)")]
     if "excerpt" not in cols:
         db.execute("ALTER TABLE media ADD COLUMN excerpt TEXT")
+    acols = [r[1] for r in db.execute("PRAGMA table_info(accounts)")]
+    for col, ddl in [("username", "TEXT"), ("password_hash", "TEXT")]:
+        if col not in acols:
+            db.execute(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_username "
+               "ON accounts(username) WHERE username IS NOT NULL")
     for key, value, desc in [
         ("site_title", "바람마당 BaramMadang", "Shown in the header"),
         ("site_tagline", "School newsletter", "Shown under the title"),
@@ -335,6 +371,193 @@ def epub_is_fresh(article, path):
         return False
     return path.stat().st_mtime >= updated.timestamp()
 
+# -------------------------------------------------------------------- auth
+
+def current_user():
+    if "user" not in g:
+        g.user = None
+        account_id = session.get("account_id")
+        if account_id:
+            db = get_db()
+            row = db.execute("SELECT * FROM accounts WHERE account_id = ?",
+                             (account_id,)).fetchone()
+            db.close()
+            g.user = dict(row) if row else None
+    return g.user
+
+
+@app.context_processor
+def inject_user():
+    return {"user": current_user(),
+            "csrf_token": session.setdefault("csrf_token", secrets.token_hex(16)),
+            "google_enabled": bool(os.environ.get("GOOGLE_CLIENT_ID")
+                                   and os.environ.get("GOOGLE_CLIENT_SECRET"))}
+
+
+@app.before_request
+def csrf_protect():
+    if request.method == "POST":
+        sent = request.headers.get("X-CSRFToken") or request.form.get("csrf_token", "")
+        if not secrets.compare_digest(sent, session.get("csrf_token", "")):
+            abort(400, "bad CSRF token")
+
+
+def login_required(view):
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        if current_user() is None:
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def editor_required(view):
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        user = current_user()
+        if user is None:
+            return redirect(url_for("login", next=request.path))
+        if user["role"] != "editor":
+            abort(403, "editors only")
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def can_edit(article):
+    user = current_user()
+    if user is None:
+        return False
+    if user["role"] == "editor":
+        return True
+    db = get_db()
+    row = db.execute("SELECT 1 FROM media_authors WHERE media_id = ? AND account_id = ?",
+                     (article["media_id"], user["account_id"])).fetchone()
+    db.close()
+    return row is not None
+
+
+def require_can_edit(article):
+    if not can_edit(article):
+        abort(403, "only the author or an editor can change this")
+
+
+def first_user_role(db):
+    count = db.execute("SELECT COUNT(*) FROM accounts WHERE username IS NOT NULL "
+                       "OR google_sub IS NOT NULL").fetchone()[0]
+    return "editor" if count == 0 else "contributor"
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        display = request.form.get("display_name", "").strip()
+        password = request.form.get("password", "")
+        if not username or not display or len(password) < 6:
+            flash("Username, display name, and a 6+ character password are required.")
+            return render_template("register.html"), 400
+        db = get_db()
+        if db.execute("SELECT 1 FROM accounts WHERE username = ?", (username,)).fetchone():
+            db.close(); flash("That username is taken.")
+            return render_template("register.html"), 400
+        role = first_user_role(db)
+        # Claim a placeholder account with the same display name (e.g. seed author)
+        row = db.execute("SELECT account_id FROM accounts WHERE display_name = ? "
+                         "AND username IS NULL AND google_sub IS NULL", (display,)).fetchone()
+        if row:
+            account_id = row["account_id"]
+            db.execute("UPDATE accounts SET username = ?, password_hash = ?, role = ? "
+                       "WHERE account_id = ?",
+                       (username, generate_password_hash(password), role, account_id))
+        else:
+            account_id = db.execute(
+                "INSERT INTO accounts (display_name, username, password_hash, role) "
+                "VALUES (?, ?, ?, ?)",
+                (display, username, generate_password_hash(password), role)).lastrowid
+        db.commit(); db.close()
+        session["account_id"] = account_id
+        return redirect(url_for("index"))
+    return render_template("register.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        db = get_db()
+        row = db.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
+        db.close()
+        if row and row["password_hash"] and check_password_hash(
+                row["password_hash"], request.form.get("password", "")):
+            session["account_id"] = row["account_id"]
+            nxt = request.form.get("next", "")
+            return redirect(nxt if nxt.startswith("/") else url_for("index"))
+        flash("Wrong username or password.")
+        return render_template("login.html"), 401
+    return render_template("login.html")
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.pop("account_id", None)
+    return redirect(url_for("index"))
+
+
+@app.route("/login/google")
+def login_google():
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    if not client_id:
+        abort(404, "Google sign-in not configured")
+    state = secrets.token_urlsafe(16)
+    session["oauth_state"] = state
+    params = {
+        "client_id": client_id,
+        "redirect_uri": url_for("google_callback", _external=True),
+        "response_type": "code", "scope": "openid email profile", "state": state,
+    }
+    return redirect("https://accounts.google.com/o/oauth2/v2/auth?"
+                    + urllib.parse.urlencode(params))
+
+
+@app.route("/auth/google/callback")
+def google_callback():
+    if request.args.get("state") != session.pop("oauth_state", None):
+        abort(400, "bad OAuth state")
+    data = urllib.parse.urlencode({
+        "code": request.args.get("code", ""),
+        "client_id": os.environ["GOOGLE_CLIENT_ID"],
+        "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+        "redirect_uri": url_for("google_callback", _external=True),
+        "grant_type": "authorization_code",
+    }).encode()
+    try:
+        with urllib.request.urlopen(
+                "https://oauth2.googleapis.com/token", data=data, timeout=10) as res:
+            token = json.load(res)["access_token"]
+        req = urllib.request.Request(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=10) as res:
+            info = json.load(res)
+    except Exception:
+        flash("Google sign-in failed.")
+        return redirect(url_for("login"))
+    db = get_db()
+    row = db.execute("SELECT account_id FROM accounts WHERE google_sub = ?",
+                     (info["sub"],)).fetchone()
+    if row:
+        account_id = row["account_id"]
+    else:
+        account_id = db.execute(
+            "INSERT INTO accounts (display_name, google_sub, role) VALUES (?, ?, ?)",
+            (info.get("name") or info.get("email", "Google user").split("@")[0],
+             info["sub"], first_user_role(db))).lastrowid
+        db.commit()
+    db.close()
+    session["account_id"] = account_id
+    return redirect(url_for("index"))
+
+
 # ------------------------------------------------------------------ routes
 
 @app.route("/")
@@ -342,7 +565,7 @@ def index():
     type_filter = request.args.get("type", "")
     category = request.args.get("category", "")
     query = request.args.get("q", "").strip()
-    show_drafts = request.args.get("drafts") == "1"
+    show_drafts = request.args.get("drafts") == "1" and current_user() is not None
     sql = """SELECT m.*, GROUP_CONCAT(a.display_name, ', ') AS author_names
              FROM media m
              LEFT JOIN media_authors ma USING (media_id)
@@ -373,24 +596,32 @@ def index():
 
 
 @app.route("/new", methods=["POST"])
+@login_required
 def new_article():
     db = get_db()
     cur = db.execute(
         """INSERT INTO media (type, title, body, status, publication_date)
            VALUES ('article', 'Untitled article', '<p></p>', 'draft', date('now'))""")
-    db.commit()
     media_id = cur.lastrowid
+    db.execute("INSERT INTO media_authors VALUES (?, ?)",
+               (media_id, current_user()["account_id"]))
+    db.commit()
     db.close()
     return redirect(url_for("edit", media_id=media_id))
 
 
 @app.route("/edit/<int:media_id>")
+@login_required
 def edit(media_id):
-    return render_template("edit.html", article=fetch_article(media_id))
+    art = fetch_article(media_id)
+    require_can_edit(art)
+    return render_template("edit.html", article=art)
 
 
 @app.route("/save/<int:media_id>", methods=["POST"])
+@login_required
 def save(media_id):
+    require_can_edit(fetch_article(media_id))
     data = request.get_json(force=True)
     db = get_db()
     if db.execute("SELECT 1 FROM media WHERE media_id = ?", (media_id,)).fetchone() is None:
@@ -406,6 +637,8 @@ def save(media_id):
          data.get("publication_date") or None,
          media_id))
     author_name = data.get("author", "").strip()
+    if current_user()["role"] != "editor":
+        author_name = current_user()["display_name"]
     db.execute("DELETE FROM media_authors WHERE media_id = ?", (media_id,))
     if author_name:
         row = db.execute("SELECT account_id FROM accounts WHERE display_name = ?",
@@ -423,8 +656,9 @@ def save(media_id):
 
 
 @app.route("/upload-image/<int:media_id>", methods=["POST"])
+@login_required
 def upload_image(media_id):
-    fetch_article(media_id)  # 404s for unknown article
+    require_can_edit(fetch_article(media_id))
     file = request.files.get("image")
     if file is None or "." not in file.filename:
         return jsonify(error="no image"), 400
@@ -447,12 +681,16 @@ def upload_image(media_id):
 @app.route("/article/<int:media_id>")
 @app.route("/media/<int:media_id>")
 def article(media_id):
-    return render_template("media.html", article=decorate(fetch_article(media_id)))
+    art = fetch_article(media_id)
+    if art["status"] == "draft" and not can_edit(art):
+        abort(404)
+    return render_template("media.html", article=decorate(art))
 
 
 @app.route("/article/<int:media_id>/delete", methods=["POST"])
+@login_required
 def delete_article(media_id):
-    fetch_article(media_id)
+    require_can_edit(fetch_article(media_id))
     db = get_db()
     db.execute("DELETE FROM media WHERE media_id = ?", (media_id,))
     db.commit()
@@ -476,6 +714,7 @@ ZINE_EXTS = {"pdf", "epub"}
 
 
 @app.route("/new-media", methods=["GET", "POST"])
+@login_required
 def new_media():
     if request.method == "GET":
         db = get_db()
@@ -498,9 +737,10 @@ def new_media():
          form.get("publication_date") or None))
     media_id = cur.lastrowid
     author_name = form.get("author", "").strip()
-    if author_name:
-        db.execute("INSERT INTO media_authors VALUES (?, ?)",
-                   (media_id, get_or_create_author(db, author_name)))
+    if current_user()["role"] != "editor" or not author_name:
+        author_name = current_user()["display_name"]
+    db.execute("INSERT INTO media_authors VALUES (?, ?)",
+               (media_id, get_or_create_author(db, author_name)))
     db.commit(); db.close()
     allowed = ALLOWED_IMAGE_EXTS if media_type == "image" else ZINE_EXTS
     file_path, original = save_upload(request.files.get("file"), media_id, "file", allowed)
@@ -519,8 +759,10 @@ def new_media():
 
 
 @app.route("/media/<int:media_id>/edit-meta", methods=["GET", "POST"])
+@login_required
 def edit_meta(media_id):
     art = fetch_article(media_id)
+    require_can_edit(art)
     if request.method == "GET":
         return render_template("edit_meta.html", article=decorate(art))
     form = request.form
@@ -534,8 +776,8 @@ def edit_meta(media_id):
          "published" if form.get("status") == "published" else "draft",
          form.get("publication_date") or None, media_id))
     author_name = form.get("author", "").strip()
-    db.execute("DELETE FROM media_authors WHERE media_id = ?", (media_id,))
-    if author_name:
+    if current_user()["role"] == "editor" and author_name:
+        db.execute("DELETE FROM media_authors WHERE media_id = ?", (media_id,))
         db.execute("INSERT INTO media_authors VALUES (?, ?)",
                    (media_id, get_or_create_author(db, author_name)))
     db.commit(); db.close()
@@ -557,6 +799,10 @@ def edit_meta(media_id):
 def authors():
     db = get_db()
     if request.method == "POST":
+        if current_user() is None:
+            db.close(); return redirect(url_for("login"))
+        if current_user()["role"] != "editor":
+            db.close(); abort(403, "editors only")
         name = request.form.get("display_name", "").strip()
         if name:
             db.execute(
@@ -583,12 +829,19 @@ def author_page(account_id):
     if account is None:
         db.close(); abort(404)
     if request.method == "POST":
+        user = current_user()
+        if user is None:
+            db.close(); return redirect(url_for("login"))
+        if user["role"] != "editor" and user["account_id"] != account_id:
+            db.close(); abort(403, "you can only edit your own account")
+        new_role = (request.form.get("role", account["role"])
+                    if user["role"] == "editor" else account["role"])
         db.execute(
             "UPDATE accounts SET display_name = ?, google_sub = ?, role = ? "
             "WHERE account_id = ?",
             (request.form.get("display_name", "").strip() or account["display_name"],
              request.form.get("google_account_id", "").strip() or None,
-             request.form.get("role", account["role"]), account_id))
+             new_role, account_id))
         db.commit(); db.close()
         return redirect(url_for("author_page", account_id=account_id))
     rows = db.execute(
@@ -602,6 +855,7 @@ def author_page(account_id):
 
 
 @app.route("/settings", methods=["GET", "POST"])
+@editor_required
 def settings():
     if request.method == "POST":
         db = get_db()

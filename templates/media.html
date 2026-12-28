@@ -43,14 +43,14 @@
 
   <hr>
   <p class="actions">
-    {% if article.type == 'article' %}
+    {% if article.type == 'article' and user %}
     <a class="btn" href="{{ url_for('edit', media_id=article.media_id) }}">Edit article</a>
     <a class="btn primary" href="{{ url_for('download_epub', media_id=article.media_id) }}">Download EPUB</a>
     {% endif %}
     {% if article.file_url %}
     <a class="btn" href="{{ article.file_url }}" download>Download file</a>
     {% endif %}
-    <a class="btn" href="{{ url_for('edit_meta', media_id=article.media_id) }}">Edit details</a>
+    {% if user %}<a class="btn" href="{{ url_for('edit_meta', media_id=article.media_id) }}">Edit details</a>{% endif %}
   </p>
 </article>
 {% endblock %}

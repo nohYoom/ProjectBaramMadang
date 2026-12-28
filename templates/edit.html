@@ -41,10 +41,12 @@
   <a class="btn" href="{{ url_for('download_epub', media_id=article.media_id) }}">Download EPUB</a>
   <form method="post" action="{{ url_for('delete_article', media_id=article.media_id) }}"
         onsubmit="return confirm('Delete this article and its images?')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="btn danger" type="submit">Delete</button>
   </form>
 </div>
 
+<meta name="csrf-token" content="{{ csrf_token }}">
 <script>window.MEDIA_ID = {{ article.media_id }};</script>
 <script src="{{ url_for('static', filename='editor.js') }}"></script>
 {% endblock %}
