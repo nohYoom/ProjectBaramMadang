@@ -1,61 +1,48 @@
+-- School newsletter schema (SQLite)
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE IF NOT EXISTS account (
-    account_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    google_account_id TEXT UNIQUE NOT NULL,
-    display_name TEXT NOT NULL,
-    email TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id   INTEGER PRIMARY KEY,
+    google_sub   TEXT UNIQUE,              -- Google account id; NULL for local-only accounts
+    display_name TEXT NOT NULL,            -- the only name shown on the site
+    role         TEXT NOT NULL DEFAULT 'contributor'
+                 CHECK (role IN ('reader', 'contributor', 'editor')),
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS media (
-    media_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    type TEXT NOT NULL,                             
-    title TEXT NOT NULL,
-    filter TEXT,                                    
-    publication_date TEXT,                          
-    file_path TEXT,                                 
-    author_id INTEGER,                              
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (author_id) REFERENCES account(account_id) ON DELETE SET NULL
+    media_id         INTEGER PRIMARY KEY,
+    type             TEXT NOT NULL CHECK (type IN ('article', 'image', 'zine')),
+    title            TEXT NOT NULL,
+    category         TEXT,                 -- the diagram's "filter"
+    body             TEXT,                 -- article text/markdown, if not a file
+    file_path        TEXT,                 -- relative, e.g. 'media/12/file.pdf'
+    original_name    TEXT,                 -- uploaded filename, for downloads
+    cover_path       TEXT,                 -- optional thumbnail for the grid
+    status           TEXT NOT NULL DEFAULT 'published'
+                     CHECK (status IN ('draft', 'published')),
+    publication_date TEXT,                 -- ISO date shown on site
+    created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (body IS NOT NULL OR file_path IS NOT NULL)
 );
 
-CREATE TABLE IF NOT EXISTS constant (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,                          
-    description TEXT
+-- Co-authors + "articles contributed" list, derived instead of stored
+CREATE TABLE IF NOT EXISTS media_authors (
+    media_id   INTEGER NOT NULL REFERENCES media(media_id) ON DELETE CASCADE,
+    account_id INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    PRIMARY KEY (media_id, account_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_media_author_id ON media(author_id);
-CREATE INDEX IF NOT EXISTS idx_media_type ON media(type);
-CREATE INDEX IF NOT EXISTS idx_media_filter ON media(filter);
-CREATE INDEX IF NOT EXISTS idx_account_google_id ON account(google_account_id);
+-- Images embedded in an article body (EPUB export bundles these)
+CREATE TABLE IF NOT EXISTS media_assets (
+    asset_id   INTEGER PRIMARY KEY,
+    media_id   INTEGER NOT NULL REFERENCES media(media_id) ON DELETE CASCADE,
+    file_path  TEXT NOT NULL,              -- relative, e.g. 'media/12/images/3.jpg'
+    alt_text   TEXT,
+    caption    TEXT
+);
 
-CREATE VIEW IF NOT EXISTS v_media AS
-SELECT 
-    m.media_id,
-    m.type,
-    m.title,
-    m.filter,
-    m.publication_date,
-    m.file_path,
-    m.author_id,
-    m.created_at,
-    a.display_name AS author_name,
-    a.email AS author_email
-FROM media m
-LEFT JOIN account a ON m.author_id = a.account_id;
-
--- Account view with list of contributed media IDs and count
-CREATE VIEW IF NOT EXISTS v_account_contributions AS
-SELECT 
-    a.account_id,
-    a.google_account_id,
-    a.display_name,
-    a.email,
-    a.created_at,
-    GROUP_CONCAT(m.media_id, ', ') AS contributed_media_ids,
-    COUNT(m.media_id) AS total_contributions
-FROM account a
-LEFT JOIN media m ON a.account_id = m.author_id
-GROUP BY a.account_id;
+CREATE INDEX IF NOT EXISTS idx_media_type_date ON media(type, publication_date DESC);
+CREATE INDEX IF NOT EXISTS idx_media_category  ON media(category);
+CREATE INDEX IF NOT EXISTS idx_media_authors_account ON media_authors(account_id);

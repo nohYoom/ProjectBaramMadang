@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Edit — {{ article.title }}{% endblock %}
+{% block content %}
+<div class="editor-meta">
+  <input id="title" type="text" value="{{ article.title }}" placeholder="Title">
+  <div class="meta-row">
+    <input id="author" type="text" value="{{ article.authors | join(', ') }}" placeholder="Author display name">
+    <input id="category" type="text" value="{{ article.category or '' }}" placeholder="Category (filter)">
+    <input id="date" type="date" value="{{ article.publication_date or '' }}">
+    <label><input id="published" type="checkbox" {% if article.status == 'published' %}checked{% endif %}> Published</label>
+  </div>
+</div>
+
+<div class="toolbar" id="toolbar">
+  <button data-cmd="bold" title="Bold"><b>B</b></button>
+  <button data-cmd="italic" title="Italic"><i>I</i></button>
+  <button data-cmd="underline" title="Underline"><u>U</u></button>
+  <span class="sep"></span>
+  <button data-block="h2">H2</button>
+  <button data-block="h3">H3</button>
+  <button data-block="blockquote">Quote</button>
+  <button data-block="p">Text</button>
+  <span class="sep"></span>
+  <button data-cmd="insertUnorderedList">• List</button>
+  <button data-cmd="insertOrderedList">1. List</button>
+  <button id="link-btn">Link</button>
+  <button data-cmd="insertHorizontalRule">—</button>
+  <span class="sep"></span>
+  <button data-image="img-left" title="Insert image floated left">🖼 Left</button>
+  <button data-image="img-right" title="Insert image floated right">🖼 Right</button>
+  <button data-image="img-full" title="Insert full-width image">🖼 Full</button>
+  <input type="file" id="image-input" accept="image/*" hidden>
+</div>
+
+<div id="editor" class="article-body editor" contenteditable="true">{{ article.body | safe }}</div>
+
+<div class="editor-footer">
+  <span id="save-status">Autosaves as you type.</span>
+  <span class="spacer"></span>
+  <a class="btn" href="{{ url_for('article', media_id=article.media_id) }}">Preview</a>
+  <a class="btn" href="{{ url_for('download_epub', media_id=article.media_id) }}">Download EPUB</a>
+  <form method="post" action="{{ url_for('delete_article', media_id=article.media_id) }}"
+        onsubmit="return confirm('Delete this article and its images?')">
+    <button class="btn danger" type="submit">Delete</button>
+  </form>
+</div>
+
+<script>window.MEDIA_ID = {{ article.media_id }};</script>
+<script src="{{ url_for('static', filename='editor.js') }}"></script>
+{% endblock %}

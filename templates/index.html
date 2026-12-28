@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Articles</h1>
+{% if not articles %}<p>No articles yet. Create the first one.</p>{% endif %}
+<ul class="article-list">
+  {% for a in articles %}
+  <li>
+    <a class="article-title" href="{{ url_for('article', media_id=a.media_id) }}">{{ a.title }}</a>
+    {% if a.status == 'draft' %}<span class="badge">draft</span>{% endif %}
+    <div class="meta">
+      {{ a.author_names or 'Unknown author' }}
+      {% if a.publication_date %} · {{ a.publication_date }}{% endif %}
+      {% if a.category %} · {{ a.category }}{% endif %}
+    </div>
+    <div class="actions">
+      <a href="{{ url_for('edit', media_id=a.media_id) }}">Edit</a>
+      <a href="{{ url_for('download_epub', media_id=a.media_id) }}">Download EPUB</a>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

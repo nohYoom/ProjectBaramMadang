@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ article.title }} — BaramMadang{% endblock %}
+{% block content %}
+<article>
+  <h1>{{ article.title }}</h1>
+  <p class="meta">
+    {{ article.authors | join(', ') or 'Unknown author' }}
+    {% if article.publication_date %} · {{ article.publication_date }}{% endif %}
+    {% if article.category %} · {{ article.category }}{% endif %}
+    {% if article.status == 'draft' %} · <span class="badge">draft</span>{% endif %}
+  </p>
+  <div class="article-body">{{ article.body | safe }}</div>
+  <hr>
+  <p class="actions">
+    <a class="btn" href="{{ url_for('edit', media_id=article.media_id) }}">Edit</a>
+    <a class="btn primary" href="{{ url_for('download_epub', media_id=article.media_id) }}">Download EPUB</a>
+  </p>
+</article>
+{% endblock %}
