@@ -3,7 +3,18 @@
 School newsletter website — local-only, runs on a sandboxed VM.
 This is a fresh restart (2026-12-28); the old code lives in git history.
 
-## Prototype: article editor + EPUB export
+## What works (v1, from the diagram)
+
+- **Media**: articles (in-browser editor + EPUB export), images, zines
+  (PDF embed, EPUB reader via epub.js CDN with download fallback)
+- **Home grid** with type/category filter, search, drafts toggle, covers
+- **Accounts**: display name shown publicly, Google account ID stored but
+  never displayed, role, derived contributed list on each author page
+- **Constant table**: site title, tagline, category list — editable in Settings
+- Files under `media/<id>/` (`file.<ext>`, `cover.<ext>`, `images/…`),
+  relative paths in SQLite, drafts vs published
+
+## Article editor + EPUB export
 
 Articles are edited in the browser and stored as **sanitized HTML in SQLite**,
 with images on disk under `media/<id>/images/`. The web page renders that HTML
@@ -37,6 +48,5 @@ A sample article is seeded on first run. Tests: `.venv/bin/python test_prototype
 
 ## Not yet (see PLAN.md)
 
-Auth (Google sign-in or simple editor login), image/zine media types,
-EPUB reader for uploaded zines, LAN hosting + systemd, backups.
-Prototype author field is just a typed display name.
+Auth (Google sign-in or simple editor login — author field is still just a
+typed display name), LAN hosting + systemd, backups, comments/reactions.

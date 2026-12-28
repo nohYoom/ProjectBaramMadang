@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ account.display_name }} — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<h1>{{ account.display_name }}</h1>
+<p class="meta"><span class="badge alt">{{ account.role }}</span>
+  {{ articles | length }} contribution{{ 's' if articles | length != 1 }}</p>
+
+<div class="grid">
+  {% for a in articles %}
+  <article class="card">
+    {% if a.cover_url %}
+    <a href="{{ url_for('article', media_id=a.media_id) }}"><img class="card-cover" src="{{ a.cover_url }}" alt=""></a>
+    {% else %}
+    <a class="card-cover placeholder" href="{{ url_for('article', media_id=a.media_id) }}">{{ a.type }}</a>
+    {% endif %}
+    <div class="card-body">
+      <span class="badge">{{ a.type }}</span>
+      {% if a.category %}<span class="badge alt">{{ a.category }}</span>{% endif %}
+      <h2><a href="{{ url_for('article', media_id=a.media_id) }}">{{ a.title }}</a></h2>
+      <p class="meta">{% if a.publication_date %}{{ a.publication_date }}{% endif %}</p>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% if not articles %}<p>No contributions yet.</p>{% endif %}
+
+<h2>Edit account</h2>
+<form class="form" method="post">
+  <label>Display name <input name="display_name" value="{{ account.display_name }}"></label>
+  <label>Google account ID (never shown publicly)
+    <input name="google_account_id" value="{{ account.google_sub or '' }}"></label>
+  <label>Role
+    <select name="role">
+      {% for r in ['contributor', 'editor', 'reader'] %}
+      <option value="{{ r }}" {% if account.role == r %}selected{% endif %}>{{ r }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button class="btn primary" type="submit">Save account</button>
+</form>
+{% endblock %}

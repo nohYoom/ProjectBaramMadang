@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS media (
     type             TEXT NOT NULL CHECK (type IN ('article', 'image', 'zine')),
     title            TEXT NOT NULL,
     category         TEXT,                 -- the diagram's "filter"
+    excerpt          TEXT,
     body             TEXT,                 -- article text/markdown, if not a file
     file_path        TEXT,                 -- relative, e.g. 'media/12/file.pdf'
     original_name    TEXT,                 -- uploaded filename, for downloads
@@ -46,3 +47,10 @@ CREATE TABLE IF NOT EXISTS media_assets (
 CREATE INDEX IF NOT EXISTS idx_media_type_date ON media(type, publication_date DESC);
 CREATE INDEX IF NOT EXISTS idx_media_category  ON media(category);
 CREATE INDEX IF NOT EXISTS idx_media_authors_account ON media_authors(account_id);
+
+-- Site-wide constants from the diagram (site title, categories, ...)
+CREATE TABLE IF NOT EXISTS constant (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    description TEXT
+);

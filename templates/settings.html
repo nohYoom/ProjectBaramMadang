@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Settings — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="meta">These live in the <code>constant</code> table from your diagram.</p>
+<form class="form" method="post">
+  <label>Site title <input name="site_title" value="{{ consts.site_title }}"></label>
+  <label>Tagline <input name="site_tagline" value="{{ consts.site_tagline }}"></label>
+  <label>Categories (comma-separated, used as the filter list)
+    <input name="categories" value="{{ consts.categories }}"></label>
+  <button class="btn primary" type="submit">Save settings</button>
+</form>
+{% endblock %}

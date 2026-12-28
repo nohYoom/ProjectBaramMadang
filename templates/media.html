@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ article.title }} — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<article>
+  <span class="badge">{{ article.type }}</span>
+  {% if article.category %}<span class="badge alt">{{ article.category }}</span>{% endif %}
+  {% if article.status == 'draft' %}<span class="badge draft">draft</span>{% endif %}
+  <h1>{{ article.title }}</h1>
+  <p class="meta">
+    {{ article.authors | join(', ') or 'Unknown author' }}
+    {% if article.publication_date %} · {{ article.publication_date }}{% endif %}
+  </p>
+  {% if article.excerpt %}<p class="lede">{{ article.excerpt }}</p>{% endif %}
+
+  {% if article.type == 'article' %}
+    {% if article.cover_url %}<img class="hero" src="{{ article.cover_url }}" alt="">{% endif %}
+    <div class="article-body">{{ article.body | safe }}</div>
+  {% elif article.type == 'image' %}
+    {% if article.file_url %}<img class="hero" src="{{ article.file_url }}" alt="{{ article.title }}">{% endif %}
+    <div class="article-body">{{ article.body | safe }}</div>
+  {% elif article.type == 'zine' %}
+    {% if article.cover_url %}<img class="hero" src="{{ article.cover_url }}" alt="">{% endif %}
+    {% if article.file_url and article.file_url.endswith('.pdf') %}
+      <iframe class="zine-frame" src="{{ article.file_url }}" title="{{ article.title }}"></iframe>
+    {% elif article.file_url and article.file_url.endswith('.epub') %}
+      <div id="epub-viewer" class="zine-frame"></div>
+      <p class="meta">EPUB reader loads from CDN; if you're offline, use Download below.
+        <button class="btn" id="epub-prev" type="button">← Prev</button>
+        <button class="btn" id="epub-next" type="button">Next →</button></p>
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.1.5/jszip.min.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
+      <script>
+        try {
+          const book = ePub("{{ article.file_url }}");
+          const rendition = book.renderTo("epub-viewer", { width: "100%", height: "100%" });
+          rendition.display();
+          document.getElementById("epub-prev").onclick = () => rendition.prev();
+          document.getElementById("epub-next").onclick = () => rendition.next();
+        } catch (e) { /* offline: download still works */ }
+      </script>
+    {% endif %}
+  {% endif %}
+
+  <hr>
+  <p class="actions">
+    {% if article.type == 'article' %}
+    <a class="btn" href="{{ url_for('edit', media_id=article.media_id) }}">Edit article</a>
+    <a class="btn primary" href="{{ url_for('download_epub', media_id=article.media_id) }}">Download EPUB</a>
+    {% endif %}
+    {% if article.file_url %}
+    <a class="btn" href="{{ article.file_url }}" download>Download file</a>
+    {% endif %}
+    <a class="btn" href="{{ url_for('edit_meta', media_id=article.media_id) }}">Edit details</a>
+  </p>
+</article>
+{% endblock %}

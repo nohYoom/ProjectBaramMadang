@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Authors — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<h1>Authors</h1>
+<ul class="article-list">
+  {% for a in authors %}
+  <li>
+    <a class="article-title" href="{{ url_for('author_page', account_id=a.account_id) }}">{{ a.display_name }}</a>
+    <span class="badge alt">{{ a.role }}</span>
+    <div class="meta">{{ a.contribution_count }} contribution{{ 's' if a.contribution_count != 1 }}</div>
+  </li>
+  {% endfor %}
+</ul>
+<h2>Add author</h2>
+<form class="form" method="post">
+  <label>Display name <input name="display_name" required></label>
+  <label>Google account ID (optional, never shown publicly) <input name="google_account_id"></label>
+  <label>Role
+    <select name="role">
+      <option value="contributor">contributor</option>
+      <option value="editor">editor</option>
+      <option value="reader">reader</option>
+    </select>
+  </label>
+  <button class="btn primary" type="submit">Add author</button>
+</form>
+{% endblock %}

@@ -26,7 +26,7 @@ DB_PATH = Path(os.environ.get("BARAM_DB", BASE_DIR / "barammadang.db"))
 MEDIA_DIR = Path(os.environ.get("BARAM_MEDIA", BASE_DIR / "media"))
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB uploads
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB uploads (zine PDFs)
 
 ALLOWED_IMAGE_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "svg"}
 IMAGE_MEDIA_TYPES = {
@@ -59,6 +59,16 @@ def init_db():
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     db = get_db()
     db.executescript((BASE_DIR / "schema.sql").read_text())
+    cols = [r[1] for r in db.execute("PRAGMA table_info(media)")]
+    if "excerpt" not in cols:
+        db.execute("ALTER TABLE media ADD COLUMN excerpt TEXT")
+    for key, value, desc in [
+        ("site_title", "바람마당 BaramMadang", "Shown in the header"),
+        ("site_tagline", "School newsletter", "Shown under the title"),
+        ("categories", "school,science,arts,sports,opinion", "Comma-separated filter list"),
+    ]:
+        db.execute("INSERT OR IGNORE INTO constant VALUES (?, ?, ?)", (key, value, desc))
+    db.commit()
     if db.execute("SELECT COUNT(*) FROM media").fetchone()[0] == 0:
         cur = db.execute(
             "INSERT INTO accounts (display_name, role) VALUES ('Test Author', 'editor')")
@@ -87,6 +97,28 @@ one full-width, save, and download the EPUB again.</p>"""
             "INSERT INTO media_assets (media_id, file_path, alt_text, caption) VALUES (?, ?, ?, ?)",
             (media_id, f"media/{media_id}/images/sample.svg",
              "Sample artwork", "Sample artwork, floated right."))
+        # Sample image + zine so the grid shows every media type from the diagram
+        cur = db.execute(
+            """INSERT INTO media (type, title, category, excerpt, file_path, original_name,
+                                  status, publication_date)
+               VALUES ('image', 'Campus artwork', 'arts', 'Sample image post.',
+                       ?, 'sample.svg', 'published', date('now'))""",
+            (f"media/{media_id}/images/sample.svg",))
+        db.execute("INSERT INTO media_authors VALUES (?, ?)", (cur.lastrowid, author_id))
+        cur = db.execute(
+            """INSERT INTO media (type, title, category, excerpt, body, status, publication_date)
+               VALUES ('zine', 'Welcome issue (EPUB zine)', 'school',
+                       'The welcome article packaged as a zine.', '', 'published', date('now'))""")
+        zine_id = cur.lastrowid
+        db.execute("INSERT INTO media_authors VALUES (?, ?)", (zine_id, author_id))
+        db.commit()
+        zine = fetch_article(zine_id)
+        zine.update(title="Welcome to the new BaramMadang", body=body,
+                    authors=["Test Author"])
+        epub_path = build_epub(zine)
+        db.execute("UPDATE media SET file_path = ?, original_name = 'welcome-issue.epub' "
+                   "WHERE media_id = ?",
+                   (f"media/{zine_id}/article.epub", zine_id))
         db.commit()
     db.close()
 
@@ -105,6 +137,67 @@ def fetch_article(media_id):
     article = dict(row)
     article["authors"] = [a["display_name"] for a in authors]
     return article
+
+def get_constants():
+    db = get_db()
+    rows = db.execute("SELECT key, value FROM constant").fetchall()
+    db.close()
+    consts = {r["key"]: r["value"] for r in rows}
+    consts.setdefault("site_title", "BaramMadang")
+    consts["category_list"] = [c.strip() for c in
+                               consts.get("categories", "").split(",") if c.strip()]
+    return consts
+
+
+@app.context_processor
+def inject_constants():
+    return {"consts": get_constants()}
+
+
+def media_url(path):
+    """'media/3/file.pdf' -> '/media-files/3/file.pdf'"""
+    if not path:
+        return None
+    return "/" + path.replace("media/", "media-files/", 1)
+
+
+def excerpt_of(article):
+    if article.get("excerpt"):
+        return article["excerpt"]
+    text = re.sub(r"<[^>]+>", " ", article.get("body") or "")
+    text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+    return text[:160] + ("…" if len(text) > 160 else "")
+
+
+def decorate(article):
+    article["file_url"] = media_url(article.get("file_path"))
+    article["cover_url"] = media_url(article.get("cover_path")) or (
+        article["file_url"] if article["type"] == "image" else None)
+    article["excerpt_text"] = excerpt_of(article)
+    return article
+
+
+def get_or_create_author(db, display_name):
+    row = db.execute("SELECT account_id FROM accounts WHERE display_name = ?",
+                     (display_name,)).fetchone()
+    if row:
+        return row["account_id"]
+    return db.execute("INSERT INTO accounts (display_name) VALUES (?)",
+                      (display_name,)).lastrowid
+
+
+def save_upload(file, media_id, stem, allowed_exts):
+    if file is None or "." not in (file.filename or ""):
+        return None, None
+    ext = file.filename.rsplit(".", 1)[-1].lower()
+    if ext not in allowed_exts:
+        abort(400, f"file type .{ext} not allowed here")
+    folder = MEDIA_DIR / str(media_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = f"{stem}.{ext}"
+    file.save(folder / filename)
+    return f"media/{media_id}/{filename}", file.filename
+
 
 # ------------------------------------------------------------- sanitizing
 # Allowlist sanitizer; output is XHTML-safe so the same body can go into EPUB.
@@ -246,15 +339,37 @@ def epub_is_fresh(article, path):
 
 @app.route("/")
 def index():
+    type_filter = request.args.get("type", "")
+    category = request.args.get("category", "")
+    query = request.args.get("q", "").strip()
+    show_drafts = request.args.get("drafts") == "1"
+    sql = """SELECT m.*, GROUP_CONCAT(a.display_name, ', ') AS author_names
+             FROM media m
+             LEFT JOIN media_authors ma USING (media_id)
+             LEFT JOIN accounts a USING (account_id)
+             WHERE 1 = 1"""
+    params = []
+    if not show_drafts:
+        sql += " AND m.status = 'published'"
+    if type_filter in ("article", "image", "zine"):
+        sql += " AND m.type = ?"; params.append(type_filter)
+    if category:
+        sql += " AND m.category = ?"; params.append(category)
+    if query:
+        sql += " AND (m.title LIKE ? OR m.body LIKE ? OR m.excerpt LIKE ?)"
+        params += [f"%{query}%"] * 3
+    sql += " GROUP BY m.media_id ORDER BY m.publication_date DESC, m.created_at DESC"
     db = get_db()
-    rows = db.execute(
-        """SELECT m.*, GROUP_CONCAT(a.display_name, ', ') AS author_names
-           FROM media m
-           LEFT JOIN media_authors ma USING (media_id)
-           LEFT JOIN accounts a USING (account_id)
-           GROUP BY m.media_id ORDER BY m.created_at DESC""").fetchall()
+    rows = db.execute(sql, params).fetchall()
     db.close()
-    return render_template("index.html", articles=[dict(r) for r in rows])
+    articles = [decorate(dict(r)) for r in rows]
+    if query:  # also match author names
+        articles = [a for a in articles
+                    if query.lower() in (a["title"] + (a["body"] or "") +
+                                         (a["author_names"] or "")).lower()]
+    return render_template("index.html", articles=articles,
+                           type_filter=type_filter, category=category,
+                           query=query, show_drafts=show_drafts)
 
 
 @app.route("/new", methods=["POST"])
@@ -330,8 +445,9 @@ def upload_image(media_id):
 
 
 @app.route("/article/<int:media_id>")
+@app.route("/media/<int:media_id>")
 def article(media_id):
-    return render_template("article.html", article=fetch_article(media_id))
+    return render_template("media.html", article=decorate(fetch_article(media_id)))
 
 
 @app.route("/article/<int:media_id>/delete", methods=["POST"])
@@ -354,6 +470,149 @@ def download_epub(media_id):
     slug = re.sub(r"[^A-Za-z0-9]+", "-", art["title"]).strip("-").lower() or "article"
     return send_file(path, as_attachment=True, download_name=f"{slug}.epub",
                      mimetype="application/epub+zip")
+
+
+ZINE_EXTS = {"pdf", "epub"}
+
+
+@app.route("/new-media", methods=["GET", "POST"])
+def new_media():
+    if request.method == "GET":
+        db = get_db()
+        authors = db.execute("SELECT * FROM accounts ORDER BY display_name").fetchall()
+        db.close()
+        return render_template("new_media.html", authors=[dict(a) for a in authors])
+    form = request.form
+    media_type = form.get("type", "article")
+    if media_type not in ("article", "image", "zine"):
+        abort(400, "unknown media type")
+    db = get_db()
+    cur = db.execute(
+        """INSERT INTO media (type, title, category, excerpt, body, status, publication_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (media_type, form.get("title", "").strip() or "Untitled",
+         form.get("category", "").strip() or None,
+         form.get("excerpt", "").strip() or None,
+         "<p></p>" if media_type == "article" else "",
+         "published" if form.get("status") == "published" else "draft",
+         form.get("publication_date") or None))
+    media_id = cur.lastrowid
+    author_name = form.get("author", "").strip()
+    if author_name:
+        db.execute("INSERT INTO media_authors VALUES (?, ?)",
+                   (media_id, get_or_create_author(db, author_name)))
+    db.commit(); db.close()
+    allowed = ALLOWED_IMAGE_EXTS if media_type == "image" else ZINE_EXTS
+    file_path, original = save_upload(request.files.get("file"), media_id, "file", allowed)
+    cover_path, _ = save_upload(request.files.get("cover"), media_id, "cover",
+                                ALLOWED_IMAGE_EXTS)
+    if file_path or cover_path:
+        db = get_db()
+        db.execute("UPDATE media SET file_path = COALESCE(?, file_path), "
+                   "original_name = COALESCE(?, original_name), "
+                   "cover_path = COALESCE(?, cover_path) WHERE media_id = ?",
+                   (file_path, original, cover_path, media_id))
+        db.commit(); db.close()
+    if media_type == "article":
+        return redirect(url_for("edit", media_id=media_id))
+    return redirect(url_for("article", media_id=media_id))
+
+
+@app.route("/media/<int:media_id>/edit-meta", methods=["GET", "POST"])
+def edit_meta(media_id):
+    art = fetch_article(media_id)
+    if request.method == "GET":
+        return render_template("edit_meta.html", article=decorate(art))
+    form = request.form
+    db = get_db()
+    db.execute(
+        """UPDATE media SET title = ?, category = ?, excerpt = ?, status = ?,
+           publication_date = ?, updated_at = datetime('now') WHERE media_id = ?""",
+        (form.get("title", "").strip() or art["title"],
+         form.get("category", "").strip() or None,
+         form.get("excerpt", "").strip() or None,
+         "published" if form.get("status") == "published" else "draft",
+         form.get("publication_date") or None, media_id))
+    author_name = form.get("author", "").strip()
+    db.execute("DELETE FROM media_authors WHERE media_id = ?", (media_id,))
+    if author_name:
+        db.execute("INSERT INTO media_authors VALUES (?, ?)",
+                   (media_id, get_or_create_author(db, author_name)))
+    db.commit(); db.close()
+    allowed = ALLOWED_IMAGE_EXTS if art["type"] == "image" else ZINE_EXTS
+    file_path, original = save_upload(request.files.get("file"), media_id, "file", allowed)
+    cover_path, _ = save_upload(request.files.get("cover"), media_id, "cover",
+                                ALLOWED_IMAGE_EXTS)
+    if file_path or cover_path:
+        db = get_db()
+        db.execute("UPDATE media SET file_path = COALESCE(?, file_path), "
+                   "original_name = COALESCE(?, original_name), "
+                   "cover_path = COALESCE(?, cover_path) WHERE media_id = ?",
+                   (file_path, original, cover_path, media_id))
+        db.commit(); db.close()
+    return redirect(url_for("article", media_id=media_id))
+
+
+@app.route("/authors", methods=["GET", "POST"])
+def authors():
+    db = get_db()
+    if request.method == "POST":
+        name = request.form.get("display_name", "").strip()
+        if name:
+            db.execute(
+                "INSERT OR IGNORE INTO accounts (display_name, google_sub, role) "
+                "VALUES (?, ?, ?)",
+                (name, request.form.get("google_account_id", "").strip() or None,
+                 request.form.get("role", "contributor")))
+            db.commit()
+        db.close()
+        return redirect(url_for("authors"))
+    rows = db.execute(
+        """SELECT a.*, COUNT(ma.media_id) AS contribution_count
+           FROM accounts a LEFT JOIN media_authors ma USING (account_id)
+           GROUP BY a.account_id ORDER BY a.display_name""").fetchall()
+    db.close()
+    return render_template("authors.html", authors=[dict(r) for r in rows])
+
+
+@app.route("/authors/<int:account_id>", methods=["GET", "POST"])
+def author_page(account_id):
+    db = get_db()
+    account = db.execute("SELECT * FROM accounts WHERE account_id = ?",
+                         (account_id,)).fetchone()
+    if account is None:
+        db.close(); abort(404)
+    if request.method == "POST":
+        db.execute(
+            "UPDATE accounts SET display_name = ?, google_sub = ?, role = ? "
+            "WHERE account_id = ?",
+            (request.form.get("display_name", "").strip() or account["display_name"],
+             request.form.get("google_account_id", "").strip() or None,
+             request.form.get("role", account["role"]), account_id))
+        db.commit(); db.close()
+        return redirect(url_for("author_page", account_id=account_id))
+    rows = db.execute(
+        """SELECT m.* FROM media m JOIN media_authors ma USING (media_id)
+           WHERE ma.account_id = ?
+           ORDER BY m.publication_date DESC, m.created_at DESC""",
+        (account_id,)).fetchall()
+    db.close()
+    return render_template("author.html", account=dict(account),
+                           articles=[decorate(dict(r)) for r in rows])
+
+
+@app.route("/settings", methods=["GET", "POST"])
+def settings():
+    if request.method == "POST":
+        db = get_db()
+        for key in ("site_title", "site_tagline", "categories"):
+            if key in request.form:
+                db.execute("INSERT INTO constant (key, value) VALUES (?, ?) "
+                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                           (key, request.form[key].strip()))
+        db.commit(); db.close()
+        return redirect(url_for("settings"))
+    return render_template("settings.html")
 
 
 @app.route("/media-files/<path:relpath>")

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Edit details — {{ article.title }}{% endblock %}
+{% block content %}
+<h1>Edit details</h1>
+<form class="form" method="post" enctype="multipart/form-data">
+  <label>Title <input name="title" value="{{ article.title }}"></label>
+  <label>Author (display name) <input name="author" value="{{ article.authors | join(', ') }}"></label>
+  <label>Category (filter)
+    <input name="category" list="category-list" value="{{ article.category or '' }}">
+    <datalist id="category-list">
+      {% for c in consts.category_list %}<option value="{{ c }}">{% endfor %}
+    </datalist>
+  </label>
+  <label>Excerpt <textarea name="excerpt" rows="2">{{ article.excerpt or '' }}</textarea></label>
+  <label>Publication date <input type="date" name="publication_date" value="{{ article.publication_date or '' }}"></label>
+  {% if article.type != 'article' %}
+  <label>Replace file <input type="file" name="file"></label>
+  {% endif %}
+  <label>Replace cover image <input type="file" name="cover" accept="image/*"></label>
+  <label><input type="checkbox" name="status" value="published" {% if article.status == 'published' %}checked{% endif %}> Published</label>
+  <button class="btn primary" type="submit">Save</button>
+</form>
+<form method="post" action="{{ url_for('delete_article', media_id=article.media_id) }}"
+      onsubmit="return confirm('Delete this media and its files?')" style="margin-top:24px">
+  <button class="btn danger" type="submit">Delete media</button>
+</form>
+{% endblock %}

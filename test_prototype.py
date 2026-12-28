@@ -65,3 +65,59 @@ assert client.post(f"/article/{new_id}/delete").status_code == 302
 assert client.get(f"/article/{new_id}").status_code == 404
 
 print("ALL TESTS PASSED")
+
+# --- v1: full diagram (media types, accounts, filter, constant) ---
+# Seed has article + image + zine; grid + filters work
+home = client.get("/")
+assert b"Campus artwork" in home.data and b"Welcome issue" in home.data
+assert b"Campus artwork" in client.get("/?type=image").data
+assert b"Campus artwork" not in client.get("/?type=article").data
+assert b"Welcome issue" in client.get("/?q=welcome").data
+assert b"Campus artwork" in client.get("/?category=arts").data
+
+# Create image media with upload
+res = client.post("/new-media", data={
+    "type": "image", "title": "Robotics photo", "author": "Test Author",
+    "category": "science", "excerpt": "Our robot.", "status": "published",
+    "file": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"0" * 32), "robot.png"),
+}, content_type="multipart/form-data")
+assert res.status_code == 302
+img_id = int(res.headers["Location"].rsplit("/", 1)[1])
+detail = client.get(f"/media/{img_id}")
+assert b"Robotics photo" in detail.data and b"file.png" in detail.data
+
+# Create zine media (PDF), detail embeds it
+res = client.post("/new-media", data={
+    "type": "zine", "title": "May issue", "author": "New Writer",
+    "category": "school", "status": "published",
+    "file": (io.BytesIO(b"%PDF-1.4 fake"), "may.pdf"),
+}, content_type="multipart/form-data")
+zine_id = int(res.headers["Location"].rsplit("/", 1)[1])
+assert b"zine-frame" in client.get(f"/media/{zine_id}").data
+# Bad zine type rejected
+res = client.post("/new-media", data={
+    "type": "zine", "title": "Bad", "status": "published",
+    "file": (io.BytesIO(b"x"), "bad.exe"),
+}, content_type="multipart/form-data")
+assert res.status_code == 400
+
+# Author page lists contributions (derived, not stored)
+authors_page = client.get("/authors")
+assert b"Test Author" in authors_page.data and b"New Writer" in authors_page.data
+author_page = client.get("/authors/1")
+assert b"contribution" in author_page.data and b"Robotics photo" in author_page.data
+assert b"google" not in author_page.data.lower().split(b"edit account")[0]
+
+# Constants via settings
+client.post("/settings", data={"site_title": "바람마당 Test", "site_tagline": "Tag",
+                               "categories": "school,arts"})
+assert "바람마당 Test".encode() in client.get("/").data
+assert baram.get_constants()["category_list"] == ["school", "arts"]
+
+# Edit metadata
+client.post(f"/media/{img_id}/edit-meta", data={
+    "title": "Robotics photo v2", "author": "Test Author", "category": "arts",
+    "excerpt": "Updated.", "status": "published"})
+assert b"Robotics photo v2" in client.get(f"/media/{img_id}").data
+
+print("V1 TESTS PASSED")

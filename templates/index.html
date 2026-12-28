@@ -1,22 +1,41 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Articles</h1>
-{% if not articles %}<p>No articles yet. Create the first one.</p>{% endif %}
-<ul class="article-list">
+<form class="filters" method="get">
+  <select name="type">
+    <option value="">All types</option>
+    {% for t in ['article', 'image', 'zine'] %}
+    <option value="{{ t }}" {% if type_filter == t %}selected{% endif %}>{{ t }}s</option>
+    {% endfor %}
+  </select>
+  <select name="category">
+    <option value="">All categories</option>
+    {% for c in consts.category_list %}
+    <option value="{{ c }}" {% if category == c %}selected{% endif %}>{{ c }}</option>
+    {% endfor %}
+  </select>
+  <input type="search" name="q" value="{{ query }}" placeholder="Search title, text, author…">
+  <label><input type="checkbox" name="drafts" value="1" {% if show_drafts %}checked{% endif %}> drafts</label>
+  <button class="btn" type="submit">Filter</button>
+</form>
+
+{% if not articles %}<p>Nothing here yet. <a href="{{ url_for('new_media') }}">Create the first post.</a></p>{% endif %}
+<div class="grid">
   {% for a in articles %}
-  <li>
-    <a class="article-title" href="{{ url_for('article', media_id=a.media_id) }}">{{ a.title }}</a>
-    {% if a.status == 'draft' %}<span class="badge">draft</span>{% endif %}
-    <div class="meta">
-      {{ a.author_names or 'Unknown author' }}
-      {% if a.publication_date %} · {{ a.publication_date }}{% endif %}
-      {% if a.category %} · {{ a.category }}{% endif %}
+  <article class="card">
+    {% if a.cover_url %}
+    <a href="{{ url_for('article', media_id=a.media_id) }}"><img class="card-cover" src="{{ a.cover_url }}" alt=""></a>
+    {% else %}
+    <a class="card-cover placeholder" href="{{ url_for('article', media_id=a.media_id) }}">{{ a.type }}</a>
+    {% endif %}
+    <div class="card-body">
+      <span class="badge">{{ a.type }}</span>
+      {% if a.category %}<span class="badge alt">{{ a.category }}</span>{% endif %}
+      {% if a.status == 'draft' %}<span class="badge draft">draft</span>{% endif %}
+      <h2><a href="{{ url_for('article', media_id=a.media_id) }}">{{ a.title }}</a></h2>
+      <p class="excerpt">{{ a.excerpt_text }}</p>
+      <p class="meta">{{ a.author_names or 'Unknown author' }}{% if a.publication_date %} · {{ a.publication_date }}{% endif %}</p>
     </div>
-    <div class="actions">
-      <a href="{{ url_for('edit', media_id=a.media_id) }}">Edit</a>
-      <a href="{{ url_for('download_epub', media_id=a.media_id) }}">Download EPUB</a>
-    </div>
-  </li>
+  </article>
   {% endfor %}
-</ul>
+</div>
 {% endblock %}

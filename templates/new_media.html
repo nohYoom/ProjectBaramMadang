@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}New media — {{ consts.site_title }}{% endblock %}
+{% block content %}
+<h1>New media</h1>
+<form class="form" method="post" enctype="multipart/form-data">
+  <label>Type
+    <select name="type" id="type-select">
+      <option value="article">Article (write in editor, export EPUB)</option>
+      <option value="image">Image</option>
+      <option value="zine">Zine (PDF or EPUB file)</option>
+    </select>
+  </label>
+  <label>Title <input name="title" required placeholder="Title"></label>
+  <label>Author (display name)
+    <input name="author" list="author-list" placeholder="e.g. Test Author">
+    <datalist id="author-list">
+      {% for a in authors %}<option value="{{ a.display_name }}">{% endfor %}
+    </datalist>
+  </label>
+  <label>Category (filter)
+    <input name="category" list="category-list" placeholder="school">
+    <datalist id="category-list">
+      {% for c in consts.category_list %}<option value="{{ c }}">{% endfor %}
+    </datalist>
+  </label>
+  <label>Excerpt <textarea name="excerpt" rows="2" placeholder="Short summary for the home grid"></textarea></label>
+  <label>Publication date <input type="date" name="publication_date"></label>
+  <label id="file-row">File (image, or PDF/EPUB for zines) <input type="file" name="file"></label>
+  <label>Cover image (optional) <input type="file" name="cover" accept="image/*"></label>
+  <label><input type="checkbox" name="status" value="published" checked> Published</label>
+  <button class="btn primary" type="submit">Create</button>
+</form>
+<script>
+  const sel = document.getElementById("type-select");
+  const row = document.getElementById("file-row");
+  const sync = () => row.style.display = sel.value === "article" ? "none" : "";
+  sel.addEventListener("change", sync); sync();
+</script>
+{% endblock %}
